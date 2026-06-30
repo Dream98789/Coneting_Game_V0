@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>圓圈連連看 (Dreamaker Distraction Arcade)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #0c0c0c;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* 終極干擾突變 LOGO */
+        #dreamaker-bg {
+            position: fixed;
+            left: 0;
+            top: 0;
+            font-weight: 900;
+            letter-spacing: 6px;
+            pointer-events: none;
+            white-space: nowrap;
+            z-index: 0; /* 雖然在底層，但亮度極高，干擾效果極強 */
+            font-size: 50px; /* 加大基礎尺寸 */
+            color: rgba(0, 255, 204, 0.6);
+            /* 關鍵：透過 transform 的過渡，讓 JavaScript 改變的縮放與旋轉擁有絲滑的補間動畫，而不影響物理位移 */
+            transition: color 1.5s ease, text-shadow 1.5s ease, transform 2.5s cubic-bezier(0.4, 0, 0.2, 1);
+            will-change: transform;
+        }
+
+        /* 遊戲前方內容 */
+        .game-content-wrapper {
+            position: relative;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        h1 {
+            margin: 10px 0 5px 0;
+            color: #00ffcc;
+            text-shadow: 0 0 10px rgba(0, 255, 204, 0.3);
+            font-size: 28px;
+        }
+
+        .controls {
+            margin-bottom: 15px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        select, button {
+            padding: 8px 16px;
+            font-size: 14px;
+            background-color: #1a1a1a;
+            color: #fff;
+            border: 2px solid #00ffcc;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        select:hover, button:hover {
+            background-color: #00ffcc;
+            color: #121212;
+            box-shadow: 0 0 10px rgba(0, 255, 204, 0.5);
+        }
+
+        #mute-btn {
+            border-color: #ffcc00;
+            color: #ffcc00;
+        }
+        #mute-btn:hover {
+            background-color: #ffcc00;
+            color: #121212;
+            box-shadow: 0 0 10px rgba(255, 204, 0, 0.5);
+        }
+
+        /* 遊戲主區塊布局 */
+        .game-layout {
+            display: flex;
+            gap: 30px;
+            align-items: flex-start;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        .main-stage {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        #game-container {
+            position: relative;
+            width: 400px;
+            height: 400px;
+        }
+
+        /* 核心大圓圈 */
+        #game-circle {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            border: 4px solid #333;
+            background-color: rgba(20, 20, 20, 0.88); /* 微透出後方瘋狂閃爍的背景 */
+            box-shadow: inset 0 0 30px rgba(0,0,0,0.9), 0 4px 20px rgba(0,0,0,0.6);
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* 繪圖與特效畫布 */
+        #game-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        /* 顏色點點 */
+        .dot {
+            position: absolute;
+            width: 26px;
+            height: 26px;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 2;
+            cursor: pointer;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.5);
+            transition: transform 0.1s;
+        }
+
+        .dot:hover {
+            transform: translate(-50%, -50%) scale(1.2);
+        }
+
+        /* 記分板樣式 */
+        .scoreboard {
+            background: rgba(30, 30, 30, 0.88);
+            border: 2px solid #444;
+            border-radius: 8px;
+            padding: 15px;
+            width: 220px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+
+        .scoreboard h3 {
+            margin: 0 0 10px 0;
+            text-align: center;
+            color: #ffcc00;
+            border-bottom: 1px solid #444;
+            padding-bottom: 5px;
+        }
+
+        .score-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+
+        .score-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 4px 0;
+            border-bottom: 1px dashed #333;
+            font-family: monospace;
+            font-size: 14px;
+        }
+
+        .score-item.active {
+            color: #00ffcc;
+        }
+
+        .average-box {
+            margin-top: 15px;
+            padding-top: 10px;
+            border-top: 2px solid #444;
+            text-align: center;
+            font-weight: bold;
+            color: #00ff00;
+            font-size: 16px;
+        }
+
+        #win-message {
+            margin-top: 10px;
+            font-size: 20px;
+            font-weight: bold;
+            color: #00ff00;
+            height: 25px;
+            text-shadow: 0 0 10px rgba(0, 255, 0, 0.4);
+        }
+
+        #timer-display {
+            font-size: 20px;
+            color: #ffcc00;
+            font-weight: bold;
+            margin-bottom: 10px;
+        }
+
+        /* 彈出視窗遮罩層 */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 999;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s ease;
+        }
+
+        /* 彈出視窗主體 */
+        .modal-box {
+            background: #222;
+            border: 3px solid #00ffcc;
+            border-radius: 12px;
+            padding: 30px;
+            text-align: center;
+            max-width: 320px;
+            width: 80%;
+            box-shadow: 0 0 25px rgba(0, 255, 204, 0.4);
+            transform: scale(0.7);
+            transition: transform 0.3s ease;
+        }
+
+        .modal-overlay.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .modal-overlay.show .modal-box {
+            transform: scale(1);
+        }
+
+        .modal-box h2 {
+            margin: 0 0 15px 0;
+            color: #ffcc00;
+            font-size: 24px;
+        }
+
+        .modal-box p {
+            font-size: 18px;
+            margin: 10px 0 25px 0;
+            color: #fff;
+            line-height: 1.5;
+        }
+
+        .modal-box .highlight-avg {
+            font-size: 22px;
+            color: #00ffcc;
+            font-weight: bold;
+            display: block;
+            margin-top: 10px;
+            text-shadow: 0 0 8px rgba(0, 255, 204, 0.3);
+        }
+
+        .modal-box button {
+            background: #00ffcc;
+            color: #121212;
+            font-weight: bold;
+            font-size: 16px;
+            padding: 10px 30px;
+            border: none;
+            width: 100%;
+        }
+
+        .modal-box button:hover {
+            background: #fff;
+            box-shadow: 0 0 15px #fff;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="dreamaker-bg">DREAMAKER</div>
+
+    <div class="game-content-wrapper">
+        <h1>圓圈連連看</h1>
+
+        <div class="controls">
+            <label for="difficulty">選擇關卡：</label>
+            <select id="difficulty">
+                <option value="2">第 1 關 (2對點)</option>
+                <option value="3" selected>第 2 關 (3對點)</option>
+                <option value="4">第 3 關 (4對點)</option>
+                <option value="5">第 4 關 (5對點)</option>
+                <option value="6">第 5 關 (6對點)</option>
+                <option value="7">第 6 關 (7對點)</option>
+                <option value="8">第 7 關 (8對點-最高)</option>
+            </select>
+            <button id="reset-btn">重新開始</button>
+            <button id="mute-btn">🔊 靜音</button>
+        </div>
+
+        <div class="game-layout">
+            <div class="main-stage" id="stage-box">
+                <div id="timer-display">時間: 00:00.0</div>
+                <div id="game-container">
+                    <div id="game-circle"></div>
+                    <canvas id="game-canvas" width="400" height="400"></canvas>
+                </div>
+                <div id="win-message"></div>
+            </div>
+
+            <div class="scoreboard" id="board-box">
+                <h3>近期10局紀錄</h3>
+                <ul class="score-list" id="score-list"></ul>
+                <div class="average-box" id="average-box">平均時間: --</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="finish-modal">
+        <div class="modal-box">
+            <h2>遊戲十局！</h2>
+            <p>請看平均時間：<span class="highlight-avg" id="modal-avg-time">--:--.-</span></p>
+            <button id="modal-close-btn">確定</button>
+        </div>
+    </div>
+
+    <script>
+        const circle = document.getElementById('game-circle');
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const difficultySelect = document.getElementById('difficulty');
+        const resetBtn = document.getElementById('reset-btn');
+        const muteBtn = document.getElementById('mute-btn');
+        const winMessage = document.getElementById('win-message');
+        const timerDisplay = document.getElementById('timer-display');
+        const scoreListEl = document.getElementById('score-list');
+        const averageBox = document.getElementById('average-box');
+        const dreamaker = document.getElementById('dreamaker-bg');
+        
+        const finishModal = document.getElementById('finish-modal');
+        const modalAvgTime = document.getElementById('modal-avg-time');
+        const modalCloseBtn = document.getElementById('modal-close-btn');
+
+        const stageBox = document.getElementById('stage-box');
+        const boardBox = document.getElementById('board-box');
+
+        const COLORS = ['#ff3366', '#33ccff', '#ffcc00', '#33ff33', '#b833ff', '#ff6633', '#33ffff', '#ff33cc'];
+        const RADIUS = 180; 
+        const CENTER = 200; 
+
+        let dots = [];
+        let lines = {}; 
+        let currentLine = null; 
+        let isDrawing = false;
+        let pairsCount = 3;
+
+        let startTime = null;
+        let timerInterval = null;
+        let gameActive = false;
+        let elapsedSeconds = 0;
+        let historyScores = []; 
+
+        // ==========================================
+        //  WEB AUDIO API 編曲引擎
+        // ==========================================
+        let audioCtx = null;
+        let masterGain = null;
+        let isMuted = false;
+        let isBgmRunning = false;
+
+        function unlockAudioContext() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                masterGain = audioCtx.createGain();
+                masterGain.gain.setValueAtTime(isMuted ? 0 : 1, audioCtx.currentTime);
+                masterGain.connect(audioCtx.destination);
+            }
+            if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            if (!isBgmRunning) startSynthwaveBGM();
+        }
+
+        function startSynthwaveBGM() {
+            if (isBgmRunning) return;
+            isBgmRunning = true;
+            const chordsRoot = [[110.0, 220.0], [87.31, 174.61], [130.81, 261.63], [98.0, 196.0]];
+            const melodyPools = [
+                [440.0, 523.25, 587.33, 659.25], [349.23, 440.0, 523.25, 698.46], 
+                [261.63, 329.63, 392.0, 523.25], [293.66, 392.0, 493.88, 587.33]
+            ];
+            let step = 0;
+            function playMusicStep() {
+                if (!audioCtx || !isBgmRunning) return;
+                const currentChordIndex = Math.floor(step / 4) % 4; 
+                const isFirstBeat = (step % 4 === 0);
+                try {
+                    const now = audioCtx.currentTime;
+                    const bassOsc = audioCtx.createOscillator();
+                    const bassGain = audioCtx.createGain();
+                    const filter = audioCtx.createBiquadFilter();
+                    bassOsc.type = 'sawtooth';
+                    bassOsc.frequency.setValueAtTime(isFirstBeat ? chordsRoot[currentChordIndex][0] : chordsRoot[currentChordIndex][1], now);
+                    filter.type = 'lowpass';
+                    filter.frequency.setValueAtTime(200, now);
+                    filter.frequency.exponentialRampToValueAtTime(450, now + 0.1);
+                    filter.frequency.exponentialRampToValueAtTime(150, now + 0.25);
+                    bassGain.gain.setValueAtTime(0.04, now); 
+                    bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+                    bassOsc.connect(filter); filter.connect(bassGain); bassGain.connect(masterGain);
+                    bassOsc.start(now); bassOsc.stop(now + 0.3);
+
+                    if (Math.random() > 0.3 || isFirstBeat) {
+                        const melOsc = audioCtx.createOscillator();
+                        const melGain = audioCtx.createGain();
+                        melOsc.type = 'triangle'; 
+                        const pool = melodyPools[currentChordIndex];
+                        melOsc.frequency.setValueAtTime(isFirstBeat ? pool[0] * 2 : pool[Math.floor(Math.random() * pool.length)], now);
+                        melGain.gain.setValueAtTime(0.025, now);
+                        melGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+                        melOsc.connect(melGain); melGain.connect(masterGain);
+                        melOsc.start(now); melOsc.stop(now + 0.28);
+                    }
+                } catch (e) {}
+                step++; setTimeout(playMusicStep, 300); 
+            }
+            playMusicStep();
+        }
+
+        function playStartSound() {
+            if (!audioCtx || isMuted) return;
+            try {
+                const now = audioCtx.currentTime;
+                const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+                osc.type = 'sine'; osc.frequency.setValueAtTime(987.77, now); 
+                gain.gain.setValueAtTime(0.06, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+                osc.connect(gain); gain.connect(masterGain); osc.start(now); osc.stop(now + 0.08);
+            } catch(e){}
+        }
+
+        function playExplosionSound() {
+            if (!audioCtx || isMuted) return;
+            try {
+                const now = audioCtx.currentTime;
+                const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+                osc.type = 'triangle'; osc.frequency.setValueAtTime(220, now); osc.frequency.exponentialRampToValueAtTime(40, now + 0.25);
+                gain.gain.setValueAtTime(0.25, now); gain.gain.linearRampToValueAtTime(0.001, now + 0.25);
+                osc.connect(gain); gain.connect(masterGain); osc.start(now); osc.stop(now + 0.25);
+            } catch(e){}
+        }
+
+        function playVictoryArpeggio() {
+            if (!audioCtx || isMuted) return;
+            const notes = [523.25, 659.25, 783.99, 1046.50, 1318.51, 1567.98, 2093.00]; 
+            notes.forEach((freq, index) => {
+                setTimeout(() => {
+                    if (isMuted || !audioCtx) return;
+                    try {
+                        const now = audioCtx.currentTime;
+                        const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+                        osc.type = 'sine'; osc.frequency.setValueAtTime(freq, now);
+                        gain.gain.setValueAtTime(0.1, now); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+                        osc.connect(gain); gain.connect(masterGain); osc.start(now); osc.stop(now + 0.3);
+                    } catch(e){}
+                }, index * 60);
+            });
+        }
+
+        muteBtn.addEventListener('click', () => {
+            unlockAudioContext(); isMuted = !isMuted;
+            if (isMuted) {
+                muteBtn.innerText = '🔇 靜音中'; if (masterGain) masterGain.gain.setValueAtTime(0, audioCtx.currentTime);
+            } else {
+                muteBtn.innerText = '🔊 靜音'; if (masterGain) masterGain.gain.setValueAtTime(1, audioCtx.currentTime);
+            }
+        });
+
+        // ==========================================
+        //  彈跳球 LOGO 高強度物理引擎（GPU 硬體優化版）
+        // ==========================================
+        let logoX = 30;
+        let logoY = 30;
+        let logoSpeedX = 2.4; // 速度提升，加強干擾感
+        let logoSpeedY = 1.9;
+        let logoRotation = -15;
+        let logoScale = 1.0;
+
+        // 核心修正：將「物理位移與圖層渲染」跟「突變縮放過渡」分離開來！
+        function updatePhysicsLoop() {
+            const winW = window.innerWidth;
+            const winH = window.innerHeight;
+
+            const logoRect = dreamaker.getBoundingClientRect();
+            const logoW = logoRect.width || 260;
+            const logoH = logoRect.height || 60;
+
+            // 預測下一步
+            logoX += logoSpeedX;
+            logoY += logoSpeedY;
+
+            let hitSomething = false;
+
+            // 1. 視窗邊界碰撞
+            if (logoX <= 0) { logoSpeedX = Math.abs(logoSpeedX); logoX = 0; hitSomething = true; }
+            if (logoX + logoW >= winW) { logoSpeedX = -Math.abs(logoSpeedX); logoX = winW - logoW; hitSomething = true; }
+            if (logoY <= 0) { logoSpeedY = Math.abs(logoSpeedY); logoY = 0; hitSomething = true; }
+            if (logoY + logoH >= winH) { logoSpeedY = -Math.abs(logoSpeedY); logoY = winH - logoH; hitSomething = true; }
+
+            // 2. 物件碰撞（修正演算：碰撞後當場修正坐標，防止黏住抖動）
+            function checkElementCollision(el) {
+                if (!el) return;
+                const rect = el.getBoundingClientRect();
+                
+                if (logoX + logoW >= rect.left && logoX <= rect.right &&
+                    logoY + logoH >= rect.top && logoY <= rect.bottom) {
+                    
+                    const overlapLeft = (logoX + logoW) - rect.left;
+                    const overlapRight = rect.right - logoX;
+                    const overlapTop = (logoY + logoH) - rect.top;
+                    const overlapBottom = rect.bottom - logoY;
+
+                    const minOverlap = Math.min(overlapLeft, overlapRight, overlapTop, overlapBottom);
+
+                    if (minOverlap === overlapLeft) {
+                        logoSpeedX = -Math.abs(logoSpeedX); logoX = rect.left - logoW - 2;
+                    } else if (minOverlap === overlapRight) {
+                        logoSpeedX = Math.abs(logoSpeedX); logoX = rect.right + 2;
+                    } else if (minOverlap === overlapTop) {
+                        logoSpeedY = -Math.abs(logoSpeedY); logoY = rect.top - logoH - 2;
+                    } else if (minOverlap === overlapBottom) {
+                        logoSpeedY = Math.abs(logoSpeedY); logoY = rect.bottom + 2;
+                    }
+                    hitSomething = true;
+                }
+            }
+
+            checkElementCollision(circle);
+            checkElementCollision(boardBox);
+
+            // 💡 終極優化：物理位移直接操作 style.left / top，把 transform 騰出來留給 CSS 補間動畫做旋轉與縮放！
+            // 這樣做能徹底解決移動時卡頓、大小跳格有斷層的問題！
+            dreamaker.style.left = `${logoX}px`;
+            dreamaker.style.top = `${logoY}px`;
+
+            if (hitSomething) {
+                triggerLogoMutation(false);
+            }
+
+            requestAnimationFrame(updatePhysicsLoop);
+        }
+
+        // 修改背景樣式（大幅調亮顏色，破壞專注力）
+        function triggerLogoMutation(isPeriodic = false) {
+            // 使用高飽和度、極為搶眼的電馭霓虹色系
+            const randomColorPool = [
+                'rgba(0, 255, 204, ',   // 毒綠
+                'rgba(255, 0, 102, ',   // 螢光紅
+                'rgba(255, 230, 0, ',   // 瘋狂黃
+                'rgba(190, 0, 255, ',   // 魅惑紫
+                'rgba(0, 153, 255, '    // 深邃藍
+            ];
+            const chosenColor = randomColorPool[Math.floor(Math.random() * randomColorPool.length)];
+            
+            // 🔴 專注力分散大升級：將透明度大幅拉高到 0.5 ~ 0.7，強行搶佔玩家視線
+            const randomOpacity = (Math.random() * 0.2 + 0.5).toFixed(2);
+            
+            dreamaker.style.color = `${chosenColor}${randomOpacity})`;
+            // 加強外發光強度（Glow），亮瞎眼球
+            dreamaker.style.textShadow = `0 0 25px ${chosenColor}0.9), 0 0 50px ${chosenColor}0.5)`;
+
+            // 只有當 2.5 秒大循環到了，才變換縮放大小與角度。CSS 會有滑順的縮放特效，不再有斷層！
+            if (isPeriodic) {
+                logoRotation = Math.floor(Math.random() * 40) - 20; // -20deg 到 20deg
+                logoScale = (Math.random() * 0.4 + 0.9).toFixed(2); // 0.9倍 到 1.3倍
+            }
+            
+            // 透過 transform 只負責處理順暢的縮放與旋轉
+            dreamaker.style.transform = `rotate(${logoRotation}deg) scale(${logoScale})`;
+        }
+        
+        // 每 2.5 秒滑順地呼吸收縮、變形一次
+        setInterval(() => triggerLogoMutation(true), 2500);
+
+        // ==========================================
+        //  遊戲核心邏輯
+        // ==========================================
+        function initGame(resetScoreboard = false) {
+            circle.innerHTML = '';
+            lines = {}; currentLine = null; isDrawing = false; winMessage.innerText = '';
+            pairsCount = parseInt(difficultySelect.value);
+            generateDots(pairsCount);
+            if (resetScoreboard) historyScores = [];
+            renderScoreboard();
+
+            clearInterval(timerInterval); startTime = Date.now(); gameActive = true;
+            updateTimerDisplay(0);
+            timerInterval = setInterval(() => {
+                if (!gameActive) return;
+                elapsedSeconds = (Date.now() - startTime) / 1000; updateTimerDisplay(elapsedSeconds);
+            }, 100);
+        }
+
+        function formatTime(sec) {
+            const mins = String(Math.floor(sec / 60)).padStart(2, '0');
+            const secs = String(Math.floor(sec % 60)).padStart(2, '0');
+            const ms = String(Math.floor((sec % 1) * 10));
+            return `${mins}:${secs}.${ms}`;
+        }
+
+        function updateTimerDisplay(sec) { timerDisplay.innerText = `時間: ${formatTime(sec)}`; }
+
+        function generateDots(pairs) {
+            dots = []; const minDistance = pairs > 6 ? 45 : 55; 
+            for (let i = 0; i < pairs; i++) {
+                const color = COLORS[i % COLORS.length];
+                for (let j = 0; j < 2; j++) {
+                    let valid = false; let x, y; let attempts = 0;
+                    while (!valid && attempts < 200) {
+                        attempts++; const angle = Math.random() * Math.PI * 2; const r = Math.sqrt(Math.random()) * (RADIUS - 25) + 15; 
+                        x = CENTER + r * Math.cos(angle); y = CENTER + r * Math.sin(angle);
+                        valid = true;
+                        for (let dot of dots) {
+                            if (Math.hypot(dot.x - x, dot.y - y) < minDistance) { valid = false; break; }
+                        }
+                    }
+                    const dotEl = document.createElement('div'); dotEl.className = 'dot';
+                    dotEl.style.backgroundColor = color; dotEl.style.left = `${x}px`; dotEl.style.top = `${y}px`;
+                    const dotData = { x, y, color, id: `${i}-${j}`, el: dotEl };
+                    dots.push(dotData); circle.appendChild(dotEl);
+
+                    dotEl.addEventListener('mousedown', (e) => startDrawing(dotData, e));
+                    dotEl.addEventListener('touchstart', (e) => { e.preventDefault(); startDrawing(dotData, e.touches[0]); });
+                }
+            }
+        }
+
+        function startDrawing(dot, e) {
+            unlockAudioContext(); if (!gameActive) return;
+            isDrawing = true; if (lines[dot.color]) delete lines[dot.color];
+            playStartSound(); 
+            currentLine = { color: dot.color, startDot: dot, points: [{ x: dot.x, y: dot.y }] };
+        }
+
+        function handleMove(e) {
+            if (!isDrawing || !currentLine) return;
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+            const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+            if (!clientX || !clientY) return;
+            const mouseX = clientX - rect.left; const mouseY = clientY - rect.top;
+            if (Math.hypot(mouseX - CENTER, mouseY - CENTER) > 200) { endDrawing(); return; }
+            currentLine.points.push({ x: mouseX, y: mouseY });
+            
+            for (let dot of dots) {
+                if (dot.color === currentLine.color && dot.id !== currentLine.startDot.id) {
+                    if (Math.hypot(dot.x - mouseX, dot.y - mouseY) < 18) { 
+                        currentLine.points.push({ x: dot.x, y: dot.y }); lines[currentLine.color] = currentLine.points;
+                        playExplosionSound(); createExplosion(dot.x, dot.y, dot.color); createExplosion(currentLine.startDot.x, currentLine.startDot.y, dot.color);
+                        endDrawing(); checkWin(); return;
+                    }
+                }
+            }
+        }
+
+        function endDrawing() { isDrawing = false; currentLine = null; }
+
+        function checkWin() {
+            if (Object.keys(lines).length === pairsCount) {
+                gameActive = false; clearInterval(timerInterval); winMessage.innerText = `🎉 挑戰成功！ 🎉`;
+                historyScores.push(elapsedSeconds); renderScoreboard();
+                if (historyScores.length === 10) {
+                    const sum = historyScores.reduce((a, b) => a + b, 0); modalAvgTime.innerText = formatTime(sum / 10);
+                    playVictoryArpeggio(); setTimeout(() => { finishModal.classList.add('show'); }, 500);
+                }
+            }
+        }
+
+        function renderScoreboard() {
+            scoreListEl.innerHTML = '';
+            for (let i = 0; i < 10; i++) {
+                const li = document.createElement('li'); li.className = 'score-item';
+                let timeStr = '---';
+                if (i < historyScores.length) {
+                    timeStr = formatTime(historyScores[i]); if (i === historyScores.length - 1 && !gameActive) li.classList.add('active');
+                }
+                li.innerHTML = `<span>第 ${String(i+1).padStart(2, '0')} 局:</span><span>${timeStr}</span>`;
+                scoreListEl.appendChild(li);
+            }
+            if (historyScores.length === 10) {
+                const sum = historyScores.reduce((a, b) => a + b, 0); averageBox.innerText = `總平均: ${formatTime(sum / 10)}`; averageBox.style.color = '#00ffcc';
+            } else {
+                averageBox.innerText = `平均時間: 滿10局結算 (${historyScores.length}/10)`; averageBox.style.color = '#ffcc00';
+            }
+        }
+
+        modalCloseBtn.addEventListener('click', () => { unlockAudioContext(); finishModal.classList.remove('show'); initGame(true); });
+
+        let particles = [];
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 12; i++) {
+                particles.push({
+                    x: x, y: y, angle: Math.random() * Math.PI * 2, speed: Math.random() * 2 + 1,
+                    radius: Math.random() * 2 + 1, color: color, alpha: 1, decay: Math.random() * 0.04 + 0.03
+                });
+            }
+        }
+
+        function drawLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            for (let color in lines) drawSingleLine(lines[color], color);
+            if (isDrawing && currentLine) drawSingleLine(currentLine.points, currentLine.color);
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i]; p.x += Math.cos(p.angle) * p.speed; p.y += Math.sin(p.angle) * p.speed; p.alpha -= p.decay;
+                if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+                ctx.save(); ctx.globalAlpha = p.alpha; ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fillStyle = p.color; ctx.fill(); ctx.restore();
+            }
+            requestAnimationFrame(drawLoop);
+        }
+
+        function drawSingleLine(points, color) {
+            if (points.length < 2) return;
+            ctx.beginPath(); ctx.strokeStyle = color; ctx.lineWidth = 10; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.shadowBlur = 8; ctx.shadowColor = color;
+            ctx.moveTo(points[0].x, points[0].y);
+            for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+            ctx.stroke(); ctx.shadowBlur = 0;
+        }
+
+        window.addEventListener('mousedown', unlockAudioContext);
+        window.addEventListener('touchstart', unlockAudioContext);
+        window.addEventListener('mousemove', handleMove);
+        window.addEventListener('mouseup', endDrawing);
+        window.addEventListener('touchmove', handleMove, { passive: false });
+        window.addEventListener('touchend', endDrawing);
+
+        difficultySelect.addEventListener('change', () => { unlockAudioContext(); initGame(true); });
+        resetBtn.addEventListener('click', () => { unlockAudioContext(); initGame(false); });
+
+        // 啟動
+        initGame(true);
+        triggerLogoMutation(true);
+        drawLoop();
+        updatePhysicsLoop(); 
+    </script>
+</body>
+</html>
